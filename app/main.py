@@ -8,7 +8,6 @@ def leer_version() -> str:
     return os.getenv("APP_VERSION", "dev")
 
 APP_VERSION = leer_version()
-APP_VERSION = os.getenv("APP_VERSION", "dev")
 SERVICE = "demo-api"
 
 app = FastAPI(version=APP_VERSION, title=SERVICE)
