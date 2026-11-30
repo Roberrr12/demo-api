@@ -22,7 +22,7 @@
 - Python 3.12 · FastAPI + uvicorn
 - `prometheus-client` para métricas
 - pytest + httpx (solo desarrollo)
-- Docker multi-stage, usuario non-root (fase 4)
+- Docker multi-stage, usuario non-root
 
 ## Cómo reproducirlo
 
@@ -30,7 +30,7 @@
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt -r requirements-dev.txt
 uvicorn app.main:app --reload
-
+```
 
 ## Imagen de contenedor
 
