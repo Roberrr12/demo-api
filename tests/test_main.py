@@ -47,7 +47,7 @@ def rutas_contabilizadas() -> set:
 
 def test_raiz_devuelve_200_y_los_tres_campos():
     respuesta = cliente.get("/")
-    assert respuesta.status_code == 201
+    assert respuesta.status_code == 200
 
     cuerpo = respuesta.json()
     assert cuerpo["status"] == "ok"
