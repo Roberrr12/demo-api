@@ -1,23 +1,134 @@
-name: Github Actions CI
+name: CI/CD
 
 on:
+  pull_request:
+    branches: [main]
   push:
-    branches: [ main ]
+    branches: [main]
+
+# Invariante: un run obsoleto de la misma rama se cancela
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  build:
+  test:
+    name: Lint y Tests (Python 3.12)
     runs-on: ubuntu-latest
+    steps:
+      - name: Checkout del código
+        uses: actions/checkout@v4
+
+      - name: Configurar Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Instalar dependencias
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r app/requirements.txt
+          pip install -r tests/requirements-dev.txt
+      - name: Linter (ruff)
+        run: ruff check .
+
+      - name: Tests (pytest)
+        run: pytest
+
+  build:
+    name: Build, Verify & Publish
+    # Invariante: si los tests fallan, no existe imagen nueva
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
 
     steps:
-      - uses: actions/checkout@v4
-      - name: Set up Python
-        uses: actions/setup-python@v4
+      - name: Checkout del código
+        uses: actions/checkout@v4
+
+      - name: Configurar Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Calcular SHA corto
+        id: vars
+        run: echo "short_sha=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      # ==========================================
+      # FLUJO DE PR HACIA MAIN (Verificar, no publicar)
+      # ==========================================
+      - name: Construir imagen local (PR)
+        if: github.event_name == 'pull_request'
+        uses: docker/build-push-action@v6
         with:
-          python-version: '3.12-slim'
-      - name: Install dev dependencies 
-        run:
-          python -m pip install --upgrade pip
-          pip install -r test-dev-requirements.txt
-      - name: Run tests
-        run:
-          pytest
+          context: .
+          push: false
+          load: true
+          tags: demo-api:pr-test
+          build-args: |
+            APP_VERSION=${{ github.sha }}
+
+      - name: Arrancar contenedor y comprobar /livez y / (PR)
+        if: github.event_name == 'pull_request'
+        run: |
+          docker run -d --name demo-api-test -p 8000:8000 demo-api:pr-test
+
+          echo "Esperando a que /livez responda 200..."
+          for i in $(seq 1 15); do
+            STATUS=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8000/livez || true)
+            if [ "$STATUS" = "200" ]; then
+              echo "/livez respondió 200"
+              break
+            fi
+            if [ "$i" -eq 15 ]; then
+              echo "ERROR: /livez no respondió 200 (último estado: $STATUS)"
+              docker logs demo-api-test
+              exit 1
+            fi
+            sleep 1
+          done
+
+          echo "Comprobando / y verificando APP_VERSION..."
+          HTTP_CODE=$(curl -s -o response.txt -w "%{http_code}" http://localhost:8000/)
+          BODY=$(cat response.txt)
+          echo "Respuesta de /: ($HTTP_CODE) $BODY"
+
+          if [ "$HTTP_CODE" != "200" ]; then
+            echo "ERROR: / devolvió $HTTP_CODE en lugar de 200"
+            exit 1
+          fi
+
+          # Invariante: comprobar que el ARG llegó al ENV y no devolvió "dev"
+          if ! echo "$BODY" | grep -q "${{ github.sha }}"; then
+            echo "ERROR: la respuesta de / no contiene el SHA esperado (${{ github.sha }})"
+            exit 1
+          fi
+
+      - name: Parar y eliminar contenedor (PR)
+        if: always() && github.event_name == 'pull_request'
+        run: docker rm -f demo-api-test || true
+
+      # ==========================================
+      # FLUJO DE PUSH A MAIN (Publicar artefacto)
+      # ==========================================
+      - name: Login en GitHub Container Registry
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Construir y publicar imagen en GHCR (main)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          build-args: |
+            APP_VERSION=${{ github.sha }}
+          tags: |
+            ghcr.io/roberrr12/demo-api:${{ steps.vars.outputs.short_sha }}
+            ghcr.io/roberrr12/demo-api:latest
