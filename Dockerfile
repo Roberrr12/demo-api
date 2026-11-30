@@ -2,8 +2,7 @@
 FROM python:3.12-slim AS builder
 WORKDIR /build
 
-ARG APP_VERSION=dev
-ENV APP_VERSION=${APP_VERSION}
+
 
 # Crea un virtualenv y instala dependencias dentro
 RUN python -m venv /opt/venv
@@ -15,6 +14,9 @@ RUN pip install --no-cache-dir -r requirements.txt
 # ---------- Etapa 2: runtime ----------
 FROM python:3.12-slim
 WORKDIR /usr/local/app
+
+ARG APP_VERSION=dev
+ENV APP_VERSION=${APP_VERSION}
 
 # Copia SOLO el venv ya instalado desde builder
 COPY --from=builder /opt/venv /opt/venv
